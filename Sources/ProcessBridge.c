@@ -91,3 +91,12 @@ uint64_t al_active_wired_compressed(void) {
     // A deliberately labelled approximation, not Activity Monitor's proprietary memory-used total.
     return ((uint64_t)vm.active_count+vm.wire_count+vm.compressor_page_count)*(uint64_t)page;
 }
+
+// Compare identity and UID immediately before any application lifecycle request.
+int al_matches_owned_process(int32_t pid, uint64_t start_id) {
+    if (pid <= 1 || pid == getpid() || getuid() == 0 || start_id == 0) return 0;
+    struct proc_bsdinfo b = {0};
+    if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &b, sizeof(b)) != (int)sizeof(b)) return 0;
+    uint64_t start = b.pbi_start_tvsec * 1000000ULL + b.pbi_start_tvusec;
+    return b.pbi_uid == (uint32_t)getuid() && b.pbi_ruid == (uint32_t)getuid() && start == start_id;
+}

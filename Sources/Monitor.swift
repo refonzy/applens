@@ -200,6 +200,65 @@ func safeCSVField(_ value:String)->String {
     return "\""+guarded.replacingOccurrences(of:"\"",with:"\"\"")+"\""
 }
 
+
+struct ResourceRule: Codable, Equatable, Sendable {
+    var cpuPercent: Double? = nil
+    var memoryMB: Double? = nil
+    var requestQuit = false
+    var valid: Bool {
+        let cpuOK = cpuPercent.map { $0.isFinite && $0 >= 1 && $0 <= 100 } ?? true
+        let memOK = memoryMB.map { $0.isFinite && $0 >= 64 && $0 <= 1048576 } ?? true
+        return cpuOK && memOK && (cpuPercent != nil || memoryMB != nil)
+    }
+    func exceeded(cpu: Metric, memory: Metric, cores: Int) -> Bool {
+        let cpuHigh = cpuPercent.map { limit in cpu.value.map { $0 / Double(max(1,cores)) > limit } ?? false } ?? false
+        let memoryHigh = memoryMB.map { limit in memory.value.map { $0 / 1048576 > limit } ?? false } ?? false
+        return cpuHigh || memoryHigh
+    }
+    func uncertain(cpu: Metric, memory: Metric) -> Bool {
+        (cpuPercent != nil && (cpu.value == nil || cpu.partial)) ||
+        (memoryMB != nil && (memory.value == nil || memory.partial))
+    }
+}
+struct EndTarget: Identifiable, Equatable, Sendable {
+    let pid: Int32
+    let started: UInt64
+    let name: String
+    let path: String
+    var id: String { "\(pid):\(started)" }
+}
+enum AppActions {
+    static func allowedPath(_ path: String) -> Bool {
+        let resolved=URL(fileURLWithPath:path).resolvingSymlinksInPath().standardizedFileURL.path
+        guard resolved.hasSuffix(".app"), resolved.hasPrefix("/") else {return false}
+        return !["/System/","/usr/","/bin/","/sbin/","/Library/Apple/","/private/var/db/"].contains {resolved.hasPrefix($0)}
+    }
+    @MainActor static func running(_ target: EndTarget) -> NSRunningApplication? {
+        guard allowedPath(target.path), al_matches_owned_process(target.pid,target.started) != 0,
+              let app=NSRunningApplication(processIdentifier:target.pid), !app.isTerminated,
+              app.activationPolicy == .regular,
+              let path=app.bundleURL?.standardizedFileURL.path,
+              URL(fileURLWithPath:target.path).resolvingSymlinksInPath().standardizedFileURL.path ==
+                URL(fileURLWithPath:path).resolvingSymlinksInPath().standardizedFileURL.path
+        else{return nil}
+        return app
+    }
+    @MainActor static func target(_ group: Group) -> EndTarget? {
+        guard let path=group.appPath, allowedPath(path) else{return nil}
+        // One app instance only. Do not silently end helpers, unrelated PIDs, or every instance.
+        let candidates = group.members.compactMap { u -> EndTarget? in
+            let p=u.process
+            guard p.uid == al_current_uid(),p.started != 0,p.pid > 1,p.pid != ProcessInfo.processInfo.processIdentifier else{return nil}
+            let t=EndTarget(pid:p.pid,started:p.started,name:group.name,path:path)
+            return running(t) != nil ? t:nil
+        }
+        return candidates.count == 1 ? candidates[0]:nil
+    }
+    @MainActor static func end(_ target:EndTarget,force:Bool)->Bool {
+        guard let app=running(target),al_matches_owned_process(target.pid,target.started) != 0 else{return false}
+        return force ? app.forceTerminate():app.terminate()
+    }
+}
 enum SelfTests {
     static func run() {
         func raw(_ start:UInt64,_ cpu:UInt64?,_ read:UInt64?,_ mem:UInt64?=100)->RawProcess {
@@ -224,6 +283,21 @@ enum SelfTests {
         precondition(Collector.groups([u],processMode:true)[0].id.hasPrefix("pid:"))
         precondition(safeCSVField("  =SUM(1,2)")=="\"'  =SUM(1,2)\"")
         precondition(safeCSVField("A, B")=="\"A, B\"")
-        print("AppLens: 14 checks passed (rates, PID reuse, partial readings, safe CSV, network parsing, grouping).")
+        let rule=ResourceRule(cpuPercent:20,memoryMB:512,requestQuit:false)
+        precondition(rule.valid)
+        precondition(rule.exceeded(cpu:.sum([240]),memory:.sum([100]),cores:8))
+        precondition(rule.exceeded(cpu:.sum([0]),memory:.sum([600*1048576]),cores:8))
+        precondition(!rule.exceeded(cpu:.sum([160]),memory:.sum([512*1048576]),cores:8))
+        precondition(rule.uncertain(cpu:.sum([nil]),memory:.sum([1])))
+        precondition(rule.uncertain(cpu:.sum([0,nil]),memory:.sum([1])))
+        precondition(!ResourceRule(cpuPercent:101).valid)
+        precondition(!ResourceRule(memoryMB:0).valid)
+        precondition(!ResourceRule().valid)
+        precondition(AppActions.allowedPath("/Applications/Test.app"))
+        precondition(!AppActions.allowedPath("/System/Applications/Finder.app"))
+        precondition(!AppActions.allowedPath("/usr/bin/thing"))
+        precondition(al_matches_owned_process(1,1)==0)
+        precondition(al_matches_owned_process(ProcessInfo.processInfo.processIdentifier,1)==0)
+        print("AppLens: 28 checks passed (rates, PID reuse, CSV, network, grouping, limits and action guards).")
     }
 }

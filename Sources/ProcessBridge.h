@@ -18,4 +18,5 @@ const char *al_app_path(const ALRawProcess *p);
 ALHostCPU al_host_cpu(void);
 uint64_t al_active_wired_compressed(void);
 uint32_t al_current_uid(void);
+int al_matches_owned_process(int32_t pid, uint64_t start_id);
 #endif
