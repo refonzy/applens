@@ -1,0 +1,19 @@
+name: macOS build
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test AppLens
+        run: bash scripts/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AppLens-build
+          path: |
+            build/v*/AppLens-*.zip
+            build/v*/AppLens-*.dmg

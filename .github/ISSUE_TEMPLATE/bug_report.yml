@@ -1,0 +1,25 @@
+name: Bug report
+description: Report a problem with AppLens
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: os
+    attributes:
+      label: macOS version and hardware family
+      placeholder: e.g. macOS 27.3, MacBook Air M2
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps and expected behaviour
+      description: Avoid posting private process names or confidential data.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Actual result
+    validations:
+      required: true
